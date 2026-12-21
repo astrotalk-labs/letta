@@ -1,17 +1,32 @@
 name: Preprod Letta deploy
 
-# Builds the branch or tag picked in "Run workflow" and deploys it to preprod (namespace letta).
-# Implementation, roles and secrets handling: astrotalk-labs/gha-helm-configs, preprod-letta.yml.
-# Allowed refs: the default branch, preprod* branches, or a tag (enforced by the workflow and the "preprod" environment).
-
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or tag to build and deploy to preprod (default branch, preprod*, or a tag)
+        default: main-custom
+        required: true
 
 jobs:
-  deploy:
+  trigger:
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
-    uses: astrotalk-labs/gha-helm-configs/.github/workflows/preprod-letta.yml@master
-    secrets:
-      CI_READ_APP_PRIVATE_KEY: ${{ secrets.CI_READ_APP_PRIVATE_KEY }}
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.CI_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_READ_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            gha-helm-configs
+          permission-actions: write
+      - name: Start the deploy in gha-helm-configs
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          gh workflow run preprod-letta.yml --repo astrotalk-labs/gha-helm-configs --ref master -f ref="$REF"
+          echo "Deploy runs in https://github.com/astrotalk-labs/gha-helm-configs/actions/workflows/preprod-letta.yml"
