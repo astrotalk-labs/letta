@@ -1,0 +1,17 @@
+name: Preprod Letta deploy
+
+# Builds the branch or tag picked in "Run workflow" and deploys it to preprod (namespace letta).
+# Implementation, roles and secrets handling: astrotalk-labs/gha-helm-configs, preprod-letta.yml.
+# Allowed refs: the default branch, preprod* branches, or a tag (enforced by the workflow and the "preprod" environment).
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    permissions:
+      contents: read
+      id-token: write
+    uses: astrotalk-labs/gha-helm-configs/.github/workflows/preprod-letta.yml@master
+    secrets:
+      CI_READ_APP_PRIVATE_KEY: ${{ secrets.CI_READ_APP_PRIVATE_KEY }}
