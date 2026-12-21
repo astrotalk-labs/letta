@@ -1,18 +1,36 @@
-name: Preprod Letta deploy
+name: Preprod Letta build and deploy
+
+# Run from this repository: Actions > Preprod Letta build and deploy > Run workflow, on the default branch.
+# The chart, values and Letta config live in the private astrotalk-labs/gha-helm-configs repo and are read with the org
+# CI_READ GitHub App. The IAM trust of the two Letta roles accepts only this file on the default branch, for jobs that
+# use this repository's "preprod" environment (branch policy: default branch only).
+# Secrets are never in git, the image or the build: the deploy step reads them from Secrets Manager
+# (preprod/letta-config.json secretId) and hands them to Helm through a 0600 file that is removed afterwards.
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch or tag to build and deploy to preprod (default branch, preprod*, or a tag)
+        description: Letta branch or tag to build (default branch, a preprod* branch, or a tag)
+        required: false
+        type: string
         default: main-custom
-        required: true
+      runner:
+        description: Runner label (blacksmith-*)
+        required: false
+        type: string
+        default: blacksmith-4vcpu-ubuntu-2404-arm
 
 jobs:
-  trigger:
-    runs-on: ubuntu-latest
+  release:
+    runs-on: ${{ inputs.runner }}
+    environment: preprod
+    concurrency:
+      group: preprod-letta
+      cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/create-github-app-token@v3
         id: app
@@ -22,11 +40,120 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: |
             gha-helm-configs
-          permission-actions: write
-      - name: Start the deploy in gha-helm-configs
+          permission-contents: read
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/gha-helm-configs
+          ref: master
+          path: gha-helm-configs
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+      - id: cfg
+        name: Read and validate the request
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          REF: ${{ inputs.ref }}
+          WORKFLOW_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          THIS_REPO: ${{ github.repository }}
+          INPUT_REF: ${{ inputs.ref }}
         run: |
-          gh workflow run preprod-letta.yml --repo astrotalk-labs/gha-helm-configs --ref master -f ref="$REF"
-          echo "Deploy runs in https://github.com/astrotalk-labs/gha-helm-configs/actions/workflows/preprod-letta.yml"
+          set -euo pipefail
+          cfg=gha-helm-configs/preprod/letta-config.json
+          [[ "$WORKFLOW_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || { echo "Run this workflow from $DEFAULT_BRANCH, not $WORKFLOW_REF" >&2; exit 1; }
+          src=$(jq -er .sourceRepository "$cfg"); default_branch=$(jq -er .defaultBranch "$cfg")
+          [[ "$src" == "$THIS_REPO" && "$default_branch" == "$DEFAULT_BRANCH" ]] || { echo "letta-config.json does not match this repository" >&2; exit 1; }
+          # Letta ref: refuse anything that is not a plain branch or tag name.
+          [[ "$INPUT_REF" =~ ^[A-Za-z0-9._/-]+$ && "$INPUT_REF" != -* ]] || { echo "Invalid ref" >&2; exit 1; }
+          if git ls-remote --exit-code --heads "https://github.com/$src.git" "refs/heads/$INPUT_REF" >/dev/null 2>&1; then
+            # branch: the default branch or a preprod* branch (preprod-x or preprod/x)
+            [[ "$INPUT_REF" == "$default_branch" || "$INPUT_REF" == preprod* ]] || { echo "Branch $INPUT_REF is not allowed for preprod (default branch or preprod*)" >&2; exit 1; }
+          elif git ls-remote --exit-code --tags "https://github.com/$src.git" "refs/tags/$INPUT_REF" >/dev/null 2>&1; then
+            echo "Building tag $INPUT_REF"
+          else
+            echo "$INPUT_REF is neither a branch nor a tag of $src" >&2; exit 1
+          fi
+          echo "source_repository=$src" >> "$GITHUB_OUTPUT"
+          for k in awsRegion eksClusterName ecrBuildRoleArn eksDeployRoleArn ecrRepo chartPath helmRelease namespace secretId; do
+            echo "$(echo "$k" | sed 's/[A-Z]/_\L&/g')=$(jq -er ".$k" "$cfg")" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          path: source
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ steps.cfg.outputs.aws_region }}
+          role-to-assume: ${{ steps.cfg.outputs.ecr_build_role_arn }}
+      - uses: useblacksmith/setup-docker-builder@v2
+        with:
+          cache-key: preprod-letta
+      - id: image
+        name: Build and push image
+        env:
+          ECR_REPO: ${{ steps.cfg.outputs.ecr_repo }}
+          AWS_REGION_NAME: ${{ steps.cfg.outputs.aws_region }}
+        run: |
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          [[ "$ECR_REPO" == "$account.dkr.ecr.$AWS_REGION_NAME.amazonaws.com/"* ]]
+          # Same tag shape as the other services: <service>-<short sha>-<timestamp>
+          tag="letta-$(git -C source rev-parse --short HEAD)-$(date -u +%Y%m%d-%H-%M-%S)"
+          image="$ECR_REPO:$tag"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR_REPO%%/*}"
+          # No build secrets: nothing is substituted into the image or the chart at build time.
+          docker buildx build --platform linux/arm64 --target runtime \
+            -t "$image" --provenance=false --output type=image,push=true,oci-mediatypes=false source
+          digest=$(aws ecr describe-images --repository-name "${ECR_REPO#*/}" --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text)
+          test "$digest" != None
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "Pushed $image ($digest)"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ steps.cfg.outputs.aws_region }}
+          role-to-assume: ${{ steps.cfg.outputs.eks_deploy_role_arn }}
+          unset-current-credentials: true
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.12.3
+      - uses: azure/setup-kubectl@v4
+      - name: Deploy release
+        env:
+          RELEASE: ${{ steps.cfg.outputs.helm_release }}
+          NAMESPACE: ${{ steps.cfg.outputs.namespace }}
+          CHART: ${{ steps.cfg.outputs.chart_path }}
+          IMAGE: ${{ steps.image.outputs.image }}
+          AWS_REGION_NAME: ${{ steps.cfg.outputs.aws_region }}
+          CLUSTER: ${{ steps.cfg.outputs.eks_cluster_name }}
+          SECRET_ID: ${{ steps.cfg.outputs.secret_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ctx=gha-preprod
+          chart="gha-helm-configs/$CHART"
+          secrets_file="$RUNNER_TEMP/letta-secrets.json"
+          trap 'rm -f "$secrets_file"' EXIT
+          aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION_NAME" --alias "$ctx"
+
+          # Secrets Manager is the only source. The chart declares which keys it needs; every one must exist and be non-empty.
+          raw=$(aws secretsmanager get-secret-value --secret-id "$SECRET_ID" --region "$AWS_REGION_NAME" --query SecretString --output text)
+          for v in $(echo "$raw" | jq -r 'to_entries[].value | tostring'); do echo "::add-mask::$v"; done
+          for k in $(yq -r '.secrets | keys | .[]' "$chart/values.yaml"); do
+            echo "$raw" | jq -e --arg k "$k" 'has($k) and ((.[$k] | tostring | length) > 0)' >/dev/null \
+              || { echo "Key $k is missing or empty in $SECRET_ID" >&2; exit 1; }
+          done
+          echo "$raw" | jq --argjson want "$(yq -o=json '.secrets | keys' "$chart/values.yaml")" '{secrets: with_entries(select(.key as $k | $want | index($k)))}' > "$secrets_file"
+
+          overrides=(-f "$chart/values.yaml" -f "$secrets_file" --set-string "image.repository=${IMAGE%:*}" --set-string "image.tag=${IMAGE##*:}")
+          helm lint "$chart" "${overrides[@]}"
+          # A release that is not 'deployed' needs a person to look at it.
+          status=$(helm status "$RELEASE" --namespace "$NAMESPACE" --kube-context "$ctx" -o json 2>/dev/null | jq -r '.info.status // "missing"' || true)
+          case "${status:-missing}" in
+            deployed|missing) ;;
+            *) echo "Release $RELEASE is '$status' in $NAMESPACE; fix it manually before deploying." >&2; exit 1;;
+          esac
+          helm upgrade --install "$RELEASE" "$chart" "${overrides[@]}" \
+            --namespace "$NAMESPACE" --kube-context "$ctx" \
+            --description "commit=$(git -C source rev-parse --short HEAD) run=$GITHUB_RUN_ID" \
+            --wait --timeout 10m
+          kubectl --context "$ctx" -n "$NAMESPACE" get pods
+          echo "Applied $RELEASE in $NAMESPACE: $IMAGE"
