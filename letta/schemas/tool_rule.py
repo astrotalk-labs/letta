@@ -2,13 +2,44 @@ import json
 import logging
 from typing import Annotated, Any, Dict, List, Literal, Optional, Set, Union
 
-from jinja2 import Template
+from jinja2 import Environment, Template, nodes
 from pydantic import Field
 
 from letta.schemas.enums import ToolRuleType
 from letta.schemas.letta_base import LettaBase
 
 logger = logging.getLogger(__name__)
+
+
+def _is_safe_expression(node: nodes.Node, allowed_names: Set[str]) -> bool:
+    """A rule field, optionally piped through `join` with a constant separator."""
+    if isinstance(node, nodes.TemplateData):
+        return True
+    if isinstance(node, nodes.Name):
+        return node.name in allowed_names
+    if isinstance(node, nodes.Filter):
+        return (
+            node.name == "join"
+            and len(node.args) <= 1  # a second argument would be join's `attribute`
+            and all(isinstance(arg, nodes.Const) for arg in node.args)
+            and not node.kwargs
+            and node.dyn_args is None
+            and node.dyn_kwargs is None
+            and node.node is not None
+            and _is_safe_expression(node.node, allowed_names)
+        )
+    return False
+
+
+def _is_safe_template(source: str, allowed_names: Set[str]) -> bool:
+    """
+    prompt_template is caller-supplied and may already be stored, so it is checked at render time.
+    Only literal text and substitution of the rule's own fields are allowed: no attributes, calls or statements.
+    """
+    return all(
+        isinstance(statement, nodes.Output) and all(_is_safe_expression(node, allowed_names) for node in statement.nodes)
+        for statement in Environment().parse(source).body
+    )
 
 
 class BaseToolRule(LettaBase):
@@ -30,8 +61,12 @@ class BaseToolRule(LettaBase):
             return None
 
         try:
+            fields = self.model_dump()
+            if not _is_safe_template(template_to_use, set(fields)):
+                logger.warning(f"Skipping unsupported prompt template for tool rule '{self.tool_name}' (type: {self.type})")
+                return None
             template = Template(template_to_use)
-            return template.render(**self.model_dump())
+            return template.render(**fields)
         except Exception as e:
             logger.warning(
                 f"Failed to render prompt template for tool rule '{self.tool_name}' (type: {self.type}). "
