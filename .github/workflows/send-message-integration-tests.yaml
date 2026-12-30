@@ -4,12 +4,13 @@ on:
     # branches: [main] # TODO: uncomment before merge
     types: [labeled]
     paths:
-      - 'letta/**'
+      - "letta/**"
 
 jobs:
   send-messages:
-    # Only run when the "safe to test" label is applied
-    if: contains(github.event.pull_request.labels.*.name, 'safe to test')
+    # Runs PR code with provider secrets, so it stays off in this fork.
+    # Upstream only, and only when the "safe to test" label is applied.
+    if: github.repository == 'letta-ai/letta' && contains(github.event.pull_request.labels.*.name, 'safe to test')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -41,7 +42,7 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    
+
     steps:
       # Ensure secrets don't leak
       - name: Configure git to hide secrets
@@ -77,13 +78,13 @@ jobs:
       # Check out base repository code, not the PR's code (for security)
       - name: Checkout base repository
         uses: actions/checkout@v4 # No ref specified means it uses base branch
-      
+
       # Only extract relevant files from the PR (for security, specifically prevent modification of workflow files)
       - name: Extract PR schema files
         run: |
           # Fetch PR without checking it out
           git fetch origin pull/${{ github.event.pull_request.number }}/head:pr-${{ github.event.pull_request.number }}
-          
+
           # Extract ONLY the schema files
           git checkout pr-${{ github.event.pull_request.number }} -- letta/
       - name: Set up python 3.12
