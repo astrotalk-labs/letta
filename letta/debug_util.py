@@ -1,3 +1,4 @@
+import os
 import uuid
 from contextvars import ContextVar
 from typing import Callable, Optional, Union
@@ -51,7 +52,7 @@ def get_debug_chat_order_id() -> Optional[int]:
 
 
 def debug_log(user_id, message: Union[str, Callable[[], str]]) -> None:
-    """Log a debug message only for the hardcoded debug user.
+    """Log full request content for one user. Off unless an operator sets LETTA_DEBUG_LOG_USER_ID.
 
     Pass a callable (lambda) when the message involves expensive computation
     (e.g. json.dumps on large payloads) — it is only evaluated if the user
@@ -62,7 +63,8 @@ def debug_log(user_id, message: Union[str, Callable[[], str]]) -> None:
     logs from one end-to-end request can be correlated by filtering on that ID.
     """
     try:
-        if str(user_id) == _DEBUG_USER_ID:
+        target_user_id = os.getenv("LETTA_DEBUG_LOG_USER_ID")
+        if target_user_id and str(user_id) == target_user_id:
             msg = message() if callable(message) else message
             rid = _debug_request_id.get()
             prefix = f"[req={rid}] " if rid else ""

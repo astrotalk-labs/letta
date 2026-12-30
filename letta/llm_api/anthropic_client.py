@@ -1321,7 +1321,6 @@ class AnthropicClient(LLMClientBase):
 
             system_blocks = data.get("system", []) or []
             sys_summary = []
-            dyn_tail_preview = ""
             for i, blk in enumerate(system_blocks):
                 if isinstance(blk, dict):
                     text = blk.get("text", "") or ""
@@ -1335,16 +1334,9 @@ class AnthropicClient(LLMClientBase):
                         "chars": len(text),
                         "approx_tokens": len(text) // 4,
                         "cache_control": cached,
-                        "prefix": text[:80].replace("\n", " "),
                         "hash": _hash_short(text),
                     }
                 )
-            # Log the trailing block in full when uncached - this is the prime suspect
-            # for invalidating downstream cache lookups (memory_metadata).
-            if system_blocks:
-                last = system_blocks[-1]
-                if isinstance(last, dict) and not last.get("cache_control"):
-                    dyn_tail_preview = (last.get("text", "") or "")[:2000]
 
             tools = data.get("tools", []) or []
             tools_json = json.dumps(tools, sort_keys=True, default=str) if tools else ""
@@ -1384,7 +1376,6 @@ class AnthropicClient(LLMClientBase):
                 if has_cache_ctrl:
                     messages_tail_cache_idx = i
                     messages_tail_prefix_chars = running_prefix_chars
-                preview = ctext[:80].replace("\n", " ")
                 msg_summary.append(
                     {
                         "idx": i,
@@ -1392,7 +1383,6 @@ class AnthropicClient(LLMClientBase):
                         "chars": len(ctext),
                         "hash": _hash_short(ctext),
                         "cache_control": has_cache_ctrl,
-                        "prefix": preview,
                     }
                 )
 
@@ -1414,7 +1404,6 @@ class AnthropicClient(LLMClientBase):
                 "system_cached_chars": cached_system_chars,
                 "system_cached_approx_tokens": cached_system_chars // 4,
                 "system_blocks": sys_summary,
-                "dynamic_tail_preview": dyn_tail_preview,
                 "tools": tools_info,
                 "messages_count": len(messages),
                 "messages_role_counts": role_counts,
