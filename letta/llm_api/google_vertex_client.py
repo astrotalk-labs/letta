@@ -298,9 +298,9 @@ class GoogleVertexClient(LLMClientBase):
                     # This means the response is malformed like MALFORMED_FUNCTION_CALL
                     # NOTE: must be a ValueError to trigger a retry
                     if candidate.finish_reason == "MALFORMED_FUNCTION_CALL":
-                        raise ValueError("Error in response data from LLM: MALFORMED_FUNCTION_CALL")
+                        raise ValueError(f"Error in response data from LLM: {candidate.finish_message[:350]}...")
                     else:
-                        raise ValueError(f"Error in response data from LLM: empty candidate, finish_reason={candidate.finish_reason}")
+                        raise ValueError(f"Error in response data from LLM: {response_data}")
 
                 role = content.role
                 assert role == "model", f"Unknown role in response: {role}"
@@ -314,14 +314,7 @@ class GoogleVertexClient(LLMClientBase):
                 # {'candidates': [{'content': {'parts': [{'functionCall': {'name': 'send_message', 'args': {'request_heartbeat': False, 'message': 'Hello! How can I make your day better?', 'inner_thoughts': 'User has initiated contact. Sending a greeting.'}}}], 'role': 'model'}, 'finishReason': 'STOP', 'avgLogprobs': -0.25891534213362066}], 'usageMetadata': {'promptTokenCount': 2493, 'candidatesTokenCount': 29, 'totalTokenCount': 2522, 'promptTokensDetails': [{'modality': 'TEXT', 'tokenCount': 2493}], 'candidatesTokensDetails': [{'modality': 'TEXT', 'tokenCount': 29}]}, 'modelVersion': 'gemini-1.5-pro-002'}
                 # To patch this, if we have multiple parts we can take the last one
                 if len(parts) > 1:
-                    # part kinds and tool names only, the parts themselves are private user content
-                    kinds = [
-                        f"function_call:{p.function_call.name}" if p.function_call else "thought" if p.thought else "text" for p in parts
-                    ]
-                    logger.warning(
-                        f"Unexpected multiple parts in response from Google AI: count={len(parts)} kinds={kinds} "
-                        f"finish_reason={candidate.finish_reason}"
-                    )
+                    logger.warning(f"Unexpected multiple parts in response from Google AI: {parts}")
                     parts = [parts[-1]]
 
                 # TODO support parts / multimodal
@@ -333,7 +326,7 @@ class GoogleVertexClient(LLMClientBase):
                         function_call = response_message.function_call
                         function_name = function_call.name
                         function_args = function_call.args
-                        assert isinstance(function_args, dict), f"Function args for {function_name} are not an object"
+                        assert isinstance(function_args, dict), function_args
 
                         # NOTE: this also involves stripping the inner monologue out of the function
                         if llm_config.put_inner_thoughts_in_kwargs:
@@ -341,9 +334,9 @@ class GoogleVertexClient(LLMClientBase):
 
                             assert (
                                 INNER_THOUGHTS_KWARG_VERTEX in function_args
-                            ), f"Couldn't find inner thoughts in function args of {function_name}"
+                            ), f"Couldn't find inner thoughts in function args:\n{function_call}"
                             inner_thoughts = function_args.pop(INNER_THOUGHTS_KWARG_VERTEX)
-                            assert inner_thoughts is not None, f"Expected non-null inner thoughts function arg of {function_name}"
+                            assert inner_thoughts is not None, f"Expected non-null inner thoughts function arg:\n{function_call}"
                         else:
                             inner_thoughts = None
 
@@ -369,7 +362,7 @@ class GoogleVertexClient(LLMClientBase):
                             function_call = json_loads(response_message.text)
                             function_name = function_call["name"]
                             function_args = function_call["args"]
-                            assert isinstance(function_args, dict), f"Function args for {function_name} are not an object"
+                            assert isinstance(function_args, dict), function_args
 
                             # NOTE: this also involves stripping the inner monologue out of the function
                             if llm_config.put_inner_thoughts_in_kwargs:
@@ -377,9 +370,9 @@ class GoogleVertexClient(LLMClientBase):
 
                                 assert (
                                     INNER_THOUGHTS_KWARG_VERTEX in function_args
-                                ), f"Couldn't find inner thoughts in function args of {function_name}"
+                                ), f"Couldn't find inner thoughts in function args:\n{function_call}"
                                 inner_thoughts = function_args.pop(INNER_THOUGHTS_KWARG_VERTEX)
-                                assert inner_thoughts is not None, f"Expected non-null inner thoughts function arg of {function_name}"
+                                assert inner_thoughts is not None, f"Expected non-null inner thoughts function arg:\n{function_call}"
                             else:
                                 inner_thoughts = None
 
