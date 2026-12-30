@@ -49,9 +49,14 @@ fi
 
 # If ADE is enabled, add the --ade flag to the command
 CMD="letta server --host $HOST --port $PORT"
-if [ "${SECURE:-false}" = "true" ]; then
-    CMD="$CMD --secure"
-fi
+case "$(echo "${SECURE:-}" | tr '[:upper:]' '[:lower:]')" in
+    true | 1 | yes | on) CMD="$CMD --secure" ;;
+    "" | false | 0 | no | off) ;;
+    *)
+        echo "ERROR: SECURE must be true or false." >&2
+        exit 1
+        ;;
+esac
 
 # Start OpenTelemetry Collector in the background
 if [ -n "$CLICKHOUSE_ENDPOINT" ] && [ -n "$CLICKHOUSE_PASSWORD" ]; then
