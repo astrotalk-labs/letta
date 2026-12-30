@@ -26,22 +26,28 @@ agent_state = {{ 'pickle.loads(' ~ agent_state_pickle ~ ')' if agent_state_pickl
 {# Invoke the function and store the result in a global variable #}
 {{ local_sandbox_result_var_name }} = {
     "results": {{ invoke_function_call }},
-    "agent_state": agent_state
+    "memory": None if agent_state is None else {block.label: block.value for block in agent_state.memory.blocks},
 }
 
-{{ local_sandbox_result_var_name }}_pkl = pickle.dumps({{ local_sandbox_result_var_name }})
+{# The server only reads JSON back; anything JSON cannot hold is sent as its string form #}
+import json as _letta_json
+try:
+    {{ local_sandbox_result_var_name }}_json = _letta_json.dumps({{ local_sandbox_result_var_name }}, default=str).encode('utf-8')
+except (TypeError, ValueError):
+    {{ local_sandbox_result_var_name }}["results"] = str({{ local_sandbox_result_var_name }}["results"])
+    {{ local_sandbox_result_var_name }}_json = _letta_json.dumps({{ local_sandbox_result_var_name }}, default=str).encode('utf-8')
 
 {% if wrap_print_with_markers %}
 {# Combine everything to flush and write at once. #}
-data_checksum = hashlib.md5({{ local_sandbox_result_var_name }}_pkl).hexdigest().encode('ascii')
+data_checksum = hashlib.md5({{ local_sandbox_result_var_name }}_json).hexdigest().encode('ascii')
 {{ local_sandbox_result_var_name }}_msg = (
   {{ start_marker }} +
-  struct.pack('>I', len({{ local_sandbox_result_var_name }}_pkl)) +
+  struct.pack('>I', len({{ local_sandbox_result_var_name }}_json)) +
   data_checksum +
-  {{ local_sandbox_result_var_name }}_pkl
+  {{ local_sandbox_result_var_name }}_json
 )
 sys.stdout.buffer.write({{ local_sandbox_result_var_name }}_msg)
 sys.stdout.buffer.flush()
 {% else %}
-base64.b64encode({{ local_sandbox_result_var_name }}_pkl).decode('utf-8')
+base64.b64encode({{ local_sandbox_result_var_name }}_json).decode('utf-8')
 {% endif %}

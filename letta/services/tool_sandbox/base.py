@@ -101,6 +101,8 @@ class AsyncToolSandboxBase(ABC):
                 tool_args += self.initialize_param(param, self.args[param])
 
         agent_state_pickle = pickle.dumps(agent_state) if self.inject_agent_state else None
+        # Kept so the result parser can apply memory edits to our own copy of the state
+        self.injected_agent_state = agent_state if self.inject_agent_state else None
 
         return render_template(
             TEMPLATE_NAME,

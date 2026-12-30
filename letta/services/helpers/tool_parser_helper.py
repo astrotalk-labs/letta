@@ -1,6 +1,6 @@
 import ast
 import base64
-import pickle
+import json
 from typing import Any
 
 from letta.constants import REQUEST_HEARTBEAT_DESCRIPTION, REQUEST_HEARTBEAT_PARAM, SEND_MESSAGE_TOOL_NAME
@@ -9,18 +9,32 @@ from letta.schemas.response_format import ResponseFormatType, ResponseFormatUnio
 from letta.types import JsonDict, JsonValue
 
 
-def parse_stdout_best_effort(text: str | bytes) -> tuple[Any, AgentState | None]:
+def parse_stdout_best_effort(text: str | bytes, agent_state: AgentState | None) -> tuple[Any, AgentState | None]:
     """
-    Decode and unpickle the result from the function execution if possible.
+    Decode the JSON result of a sandboxed function execution.
     Returns (function_return_value, agent_state).
+
+    The sandbox runs untrusted code, so nothing it sends back is ever unpickled. The only thing taken
+    from it besides the return value is the string value of blocks the passed in agent_state already has.
     """
     if not text:
         return None, None
     if isinstance(text, str):
         text = base64.b64decode(text)
-    result = pickle.loads(text)
-    agent_state = result["agent_state"]
-    return result["results"], agent_state
+    result = json.loads(text)
+    if not isinstance(result, dict) or "results" not in result:
+        raise ValueError("Malformed result from tool sandbox")
+
+    memory = result.get("memory")
+    if agent_state is None or not isinstance(memory, dict):
+        return result["results"], None
+
+    updated_state = agent_state.__deepcopy__()
+    for label in updated_state.memory.list_block_labels():
+        value = memory.get(label)
+        if isinstance(value, str):
+            updated_state.memory.update_block_value(label=label, value=value)
+    return result["results"], updated_state
 
 
 def parse_function_arguments(source_code: str, tool_name: str):

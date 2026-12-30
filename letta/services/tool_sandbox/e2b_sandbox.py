@@ -100,7 +100,7 @@ class AsyncToolSandboxE2B(AsyncToolSandboxBase):
         )
         execution = await e2b_sandbox.run_code(code, envs=env_vars)
         if execution.results:
-            func_return, agent_state = parse_stdout_best_effort(execution.results[0].text)
+            func_return, agent_state = parse_stdout_best_effort(execution.results[0].text, self.injected_agent_state)
             log_event(
                 "e2b_execution_succeeded",
                 {

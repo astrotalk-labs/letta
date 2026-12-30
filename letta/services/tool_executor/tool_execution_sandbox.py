@@ -23,7 +23,7 @@ from letta.services.helpers.tool_execution_helper import (
     find_python_executable,
     install_pip_requirements_for_sandbox,
 )
-from letta.services.helpers.tool_parser_helper import convert_param_to_str_value, parse_function_arguments
+from letta.services.helpers.tool_parser_helper import convert_param_to_str_value, parse_function_arguments, parse_stdout_best_effort
 from letta.services.organization_manager import OrganizationManager
 from letta.services.sandbox_config_manager import SandboxConfigManager
 from letta.services.tool_manager import ToolManager
@@ -467,13 +467,7 @@ class ToolExecutionSandbox:
     # general utility functions
 
     def parse_best_effort(self, text: str) -> Any:
-        if not text:
-            return None, None
-        result = pickle.loads(base64.b64decode(text))
-        agent_state = None
-        if not result["agent_state"] is None:
-            agent_state = result["agent_state"]
-        return result["results"], agent_state
+        return parse_stdout_best_effort(text, self.injected_agent_state)
 
     def generate_execution_script(self, agent_state: AgentState, wrap_print_with_markers: bool = False) -> str:
         """
@@ -491,6 +485,8 @@ class ToolExecutionSandbox:
             inject_agent_state = True
         else:
             inject_agent_state = False
+        # Kept so the result parser can apply memory edits to our own copy of the state
+        self.injected_agent_state = agent_state if inject_agent_state else None
 
         # dump JSON representation of agent state to re-load
         code = "from typing import *\n"
@@ -536,10 +532,13 @@ class ToolExecutionSandbox:
             self.LOCAL_SANDBOX_RESULT_VAR_NAME
             + ' = {"results": '
             + self.invoke_function_call(inject_agent_state=inject_agent_state)  # this inject_agent_state is the main difference
-            + ', "agent_state": agent_state}\n'
+            + ', "memory": None if agent_state is None else {block.label: block.value for block in agent_state.memory.blocks}}\n'
         )
+        # The server only reads JSON back, never pickle
+        code += "import json as _letta_json\n"
         code += (
-            f"{self.LOCAL_SANDBOX_RESULT_VAR_NAME} = base64.b64encode(pickle.dumps({self.LOCAL_SANDBOX_RESULT_VAR_NAME})).decode('utf-8')\n"
+            f"{self.LOCAL_SANDBOX_RESULT_VAR_NAME} = base64.b64encode("
+            f"_letta_json.dumps({self.LOCAL_SANDBOX_RESULT_VAR_NAME}, default=str).encode('utf-8')).decode('utf-8')\n"
         )
 
         if wrap_print_with_markers:
