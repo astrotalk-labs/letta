@@ -1622,7 +1622,9 @@ class SyncServer(Server):
             try:
                 embedding_models.extend(provider.list_embedding_models())
             except Exception as e:
-                warnings.warn(f"Failed to list embedding models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}")
+                warnings.warn(
+                    f"Failed to list embedding models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}"
+                )
         return embedding_models
 
     async def list_embedding_models_async(self, actor: User) -> List[EmbeddingConfig]:
@@ -1638,7 +1640,9 @@ class SyncServer(Server):
                 # All providers now have list_embedding_models_async
                 return await provider.list_embedding_models_async()
             except Exception as e:
-                warnings.warn(f"Failed to list embedding models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}")
+                warnings.warn(
+                    f"Failed to list embedding models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}"
+                )
                 return []
 
         # Execute all provider model listing tasks concurrently
