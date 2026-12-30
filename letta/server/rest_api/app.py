@@ -101,8 +101,9 @@ class CheckPasswordMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
 
-        # Exclude health check endpoint from password protection
-        if request.url.path in {"/v1/health", "/v1/health/", "/latest/health/", "/v1/health/status", "/latest/health/status"}:
+        # Exclude health check endpoint from password protection.
+        # Use the path the router dispatches on: request.url is rebuilt from the client's Host header.
+        if request.scope["path"] in {"/v1/health", "/v1/health/", "/latest/health/", "/v1/health/status", "/latest/health/status"}:
             return await call_next(request)
 
         if (
@@ -115,6 +116,25 @@ class CheckPasswordMiddleware(BaseHTTPMiddleware):
             content={"detail": "Unauthorized"},
             status_code=401,
         )
+
+
+# hostname, IPv4 or bracketed IPv6, with an optional port
+_VALID_HOST_RE = re.compile(rb"(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?")
+
+
+class HostHeaderMiddleware:
+    """Rejects Host values holding URL delimiters, which would change how request.url is parsed."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            if any(name == b"host" and not _VALID_HOST_RE.fullmatch(value) for name, value in scope["headers"]):
+                response = JSONResponse(content={"detail": "Invalid Host header"}, status_code=400)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 _AGENT_ID_RE = re.compile(r"/agents/([^/]+)")
@@ -333,6 +353,9 @@ def create_application() -> "FastAPI":
             service_name=service_name,
             prometheus_enabled=settings.otel_metrics_prometheus_enabled,
         )
+
+    # Added last so it is outermost and runs before anything reads request.url
+    app.add_middleware(HostHeaderMiddleware)
 
     for route in v1_routes:
         app.include_router(route, prefix=API_PREFIX)
