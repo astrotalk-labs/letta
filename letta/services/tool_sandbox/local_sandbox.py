@@ -214,7 +214,7 @@ class AsyncToolSandboxLocal(AsyncToolSandboxBase):
 
             # Parse markers to isolate the function result
             func_result_bytes, stdout_text = self.parse_out_function_results_markers(stdout_bytes)
-            func_return, agent_state = parse_stdout_best_effort(func_result_bytes)
+            func_return, agent_state = parse_stdout_best_effort(func_result_bytes, self.injected_agent_state)
 
             if process.returncode != 0 and func_return is None:
                 exception_name, msg = parse_stderr_error_msg(stderr)
