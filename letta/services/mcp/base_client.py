@@ -25,20 +25,16 @@ class AsyncBaseMCPClient:
             await self.session.initialize()
             self.initialized = True
         except ConnectionError as e:
-            logger.error(f"MCP connection failed: {str(e)}")
+            logger.error(f"MCP connection to server '{self.server_config.server_name}' failed: {type(e).__name__}")
             raise e
         except Exception as e:
+            # The config and the underlying error can both carry tokens, headers or env values, so log neither
             logger.error(
-                f"Connecting to MCP server failed. Please review your server config: {self.server_config.model_dump_json(indent=4)}. Error: {str(e)}"
+                f"Connecting to MCP server '{self.server_config.server_name}' ({self.server_config.type}) failed: {type(e).__name__}"
             )
-            if hasattr(self.server_config, "server_url") and self.server_config.server_url:
-                server_info = f"server URL '{self.server_config.server_url}'"
-            elif hasattr(self.server_config, "command") and self.server_config.command:
-                server_info = f"command '{self.server_config.command}'"
-            else:
-                server_info = f"server '{self.server_config.server_name}'"
             raise ConnectionError(
-                f"Failed to connect to MCP {server_info}. Please check your configuration and ensure the server is accessible."
+                f"Failed to connect to MCP server '{self.server_config.server_name}'. "
+                "Please check your configuration and ensure the server is accessible."
             ) from e
 
     async def _initialize_connection(self, server_config: BaseServerConfig) -> None:

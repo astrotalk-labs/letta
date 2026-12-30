@@ -4,6 +4,7 @@ from mcp.client.stdio import stdio_client
 from letta.functions.mcp_client.types import StdioServerConfig
 from letta.log import get_logger
 from letta.services.mcp.base_client import AsyncBaseMCPClient
+from letta.settings import tool_settings
 
 logger = get_logger(__name__)
 
@@ -11,6 +12,9 @@ logger = get_logger(__name__)
 # TODO: Get rid of Async prefix on this class name once we deprecate old sync code
 class AsyncStdioMCPClient(AsyncBaseMCPClient):
     async def _initialize_connection(self, server_config: StdioServerConfig) -> None:
+        # Every stdio server is spawned here, so this covers API, database and config file entries
+        if tool_settings.mcp_disable_stdio:
+            raise ConnectionError("Stdio MCP servers are disabled. Set MCP_DISABLE_STDIO=false to allow them.")
 
         args = [arg.split() for arg in server_config.args]
         # flatten

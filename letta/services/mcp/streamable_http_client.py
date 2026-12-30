@@ -35,22 +35,20 @@ class AsyncStreamableHTTPMCPClient(AsyncBaseMCPClient):
             self.session = await self.exit_stack.enter_async_context(session_cm)
         except Exception as e:
             # Provide more helpful error messages for specific error types
+            # The URL and the underlying error can carry credentials, so name the server only
+            name = server_config.server_name
             if "404" in str(e) or "Not Found" in str(e):
                 raise ConnectionError(
-                    f"MCP server not found at URL: {server_config.server_url}. "
-                    "Please verify the URL is correct and the server supports the MCP protocol."
+                    f"MCP server '{name}' not found. Please verify the URL is correct and the server supports the MCP protocol."
                 ) from e
             elif "Connection" in str(e) or "connect" in str(e).lower():
                 raise ConnectionError(
-                    f"Failed to connect to MCP server at: {server_config.server_url}. "
-                    "Please check that the server is running and accessible."
+                    f"Failed to connect to MCP server '{name}'. Please check that the server is running and accessible."
                 ) from e
             elif "JSON" in str(e) and "validation" in str(e):
                 raise ConnectionError(
-                    f"MCP server at {server_config.server_url} is not returning valid JSON-RPC responses. "
-                    "The server may not be a proper MCP server or may be returning empty/invalid JSON. "
+                    f"MCP server '{name}' is not returning valid JSON-RPC responses. "
                     "Please verify this is an MCP-compatible server endpoint."
                 ) from e
             else:
-                # Re-raise other exceptions with additional context
-                raise ConnectionError(f"Failed to initialize streamable HTTP connection to {server_config.server_url}: {str(e)}") from e
+                raise ConnectionError(f"Failed to initialize streamable HTTP connection to MCP server '{name}'.") from e
