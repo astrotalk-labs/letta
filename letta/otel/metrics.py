@@ -37,6 +37,9 @@ header_attributes = {
     "x-agent-id": "agent.id",
 }
 
+# Every distinct attribute value is retained in memory, so only identifier shaped values are accepted
+_HEADER_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
 
 async def _otel_metric_middleware(request: Request, call_next):
     if not _is_metrics_initialized:
@@ -45,7 +48,7 @@ async def _otel_metric_middleware(request: Request, call_next):
     for header_key, otel_key in header_attributes.items():
         header_value = request.headers.get(header_key)
         if header_value:
-            add_ctx_attribute(otel_key, header_value)
+            add_ctx_attribute(otel_key, header_value if _HEADER_ID_RE.fullmatch(header_value) else "invalid")
 
     # Opt-in check for latency / error tracking
     endpoint_path = f"{request.method} {request.url.path}"
@@ -87,11 +90,16 @@ def _record_endpoint_metrics(
         route = request.scope.get("route")
         endpoint_name = route.path if route and hasattr(route, "path") else "unknown"
 
+        ctx_attributes = get_ctx_attributes()
+        if status_code == 401:
+            # Unauthenticated callers must not be able to choose attribute values
+            ctx_attributes = {key: value for key, value in ctx_attributes.items() if key not in header_attributes.values()}
+
         attrs = {
             "endpoint_path": endpoint_name,
             "method": request.method,
             "status_code": status_code,
-            **get_ctx_attributes(),
+            **ctx_attributes,
         }
         from letta.otel.metric_registry import MetricRegistry
 
