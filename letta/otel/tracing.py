@@ -1,6 +1,7 @@
 import inspect
 import re
 import time
+from contextlib import contextmanager
 from functools import wraps
 from typing import Any, Dict, List, Optional
 
@@ -75,6 +76,7 @@ async def _trace_request_middleware(request: Request, call_next):
         initial_span_name,
         kind=trace.SpanKind.SERVER,
         record_exception=False,
+        set_status_on_exception=False,
     ) as span:
         try:
             response = await call_next(request)
@@ -210,6 +212,18 @@ def setup_tracing(
         app.exception_handler(Exception)(_trace_error_handler)
 
 
+@contextmanager
+def _error_safe_span(name: str):
+    """A span that marks failures without copying the exception message, which can hold user content."""
+    with tracer.start_as_current_span(name, record_exception=False, set_status_on_exception=False) as span:
+        try:
+            yield span
+        except Exception as e:
+            span.set_status(Status(StatusCode.ERROR))
+            span.add_event("exception", {"exception.type": type(e).__name__})
+            raise
+
+
 def trace_method(func):
     """Decorator that traces function execution with OpenTelemetry"""
 
@@ -243,7 +257,7 @@ def trace_method(func):
         if not _is_tracing_initialized:
             return await func(*args, **kwargs)
 
-        with tracer.start_as_current_span(_get_span_name(func, args), record_exception=False) as span:
+        with _error_safe_span(_get_span_name(func, args)) as span:
             _add_parameters_to_span(span, func, args, kwargs)
 
             result = await func(*args, **kwargs)
@@ -255,7 +269,7 @@ def trace_method(func):
         if not _is_tracing_initialized:
             return func(*args, **kwargs)
 
-        with tracer.start_as_current_span(_get_span_name(func, args), record_exception=False) as span:
+        with _error_safe_span(_get_span_name(func, args)) as span:
             _add_parameters_to_span(span, func, args, kwargs)
 
             result = func(*args, **kwargs)
