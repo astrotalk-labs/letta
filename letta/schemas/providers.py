@@ -21,6 +21,10 @@ from letta.settings import model_settings
 class ProviderBase(LettaBase):
     __id_prefix__ = "provider"
 
+    def __repr_args__(self):
+        # str(), repr() and f-strings all go through here; keep credentials out of them
+        return [(name, value) for name, value in super().__repr_args__() if name != "api_key"]
+
 
 class Provider(ProviderBase):
     id: Optional[str] = Field(None, description="The id of the provider, lazily created by the database manager.")
