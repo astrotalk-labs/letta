@@ -97,6 +97,23 @@ def generate_password():
 random_password = os.getenv("LETTA_SERVER_PASSWORD") or generate_password()
 
 
+def is_secure_mode() -> bool:
+    """Password checks are on for --secure, a truthy LETTA_SERVER_SECURE, or whenever a password is configured."""
+    if "--secure" in sys.argv:
+        return True
+
+    value = os.getenv("LETTA_SERVER_SECURE", "").strip().lower()
+    if value in ("true", "1", "yes", "on"):
+        return True
+    if value in ("false", "0", "no", "off"):
+        return False
+    if value:
+        # Fail closed: a typo must not silently turn authentication off
+        raise ValueError(f"LETTA_SERVER_SECURE must be true or false, got {value!r}")
+
+    return bool(os.getenv("LETTA_SERVER_PASSWORD"))
+
+
 class CheckPasswordMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
@@ -290,9 +307,15 @@ def create_application() -> "FastAPI":
 
     app.add_middleware(RequestLatencyMiddleware)
 
-    if (os.getenv("LETTA_SERVER_SECURE") == "true") or "--secure" in sys.argv:
-        print(f"▶ Using secure mode with password: {random_password}")
+    if is_secure_mode():
+        # Never print a configured password, logs are far more widely readable than the secret store
+        if os.getenv("LETTA_SERVER_PASSWORD"):
+            print("▶ Using secure mode with the password from LETTA_SERVER_PASSWORD")
+        else:
+            print(f"▶ Using secure mode with generated password: {random_password}")
         app.add_middleware(CheckPasswordMiddleware)
+    else:
+        print("▶ WARNING: authentication is OFF, anyone who can reach this server has full access. Set LETTA_SERVER_PASSWORD.")
 
     app.add_middleware(
         CORSMiddleware,
