@@ -1569,10 +1569,8 @@ class SyncServer(Server):
             try:
                 llm_models.extend(provider.list_llm_models())
             except Exception as e:
-                import traceback
-
-                traceback.print_exc()
-                warnings.warn(f"An error occurred while listing LLM models for provider {provider}: {e}")
+                # the error text can contain the request URL or headers, including the key
+                warnings.warn(f"Failed to list LLM models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}")
 
         llm_models.extend(self.get_local_llm_configs())
 
@@ -1600,10 +1598,7 @@ class SyncServer(Server):
             try:
                 return await provider.list_llm_models_async()
             except Exception as e:
-                import traceback
-
-                traceback.print_exc()
-                warnings.warn(f"An error occurred while listing LLM models for provider {provider}: {e}")
+                warnings.warn(f"Failed to list LLM models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}")
                 return []
 
         # Execute all provider model listing tasks concurrently
@@ -1627,7 +1622,9 @@ class SyncServer(Server):
             try:
                 embedding_models.extend(provider.list_embedding_models())
             except Exception as e:
-                warnings.warn(f"An error occurred while listing embedding models for provider {provider}: {e}")
+                warnings.warn(
+                    f"Failed to list embedding models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}"
+                )
         return embedding_models
 
     async def list_embedding_models_async(self, actor: User) -> List[EmbeddingConfig]:
@@ -1643,10 +1640,9 @@ class SyncServer(Server):
                 # All providers now have list_embedding_models_async
                 return await provider.list_embedding_models_async()
             except Exception as e:
-                import traceback
-
-                traceback.print_exc()
-                warnings.warn(f"An error occurred while listing embedding models for provider {provider}: {e}")
+                warnings.warn(
+                    f"Failed to list embedding models for provider {provider.name} ({provider.provider_type}): {type(e).__name__}"
+                )
                 return []
 
         # Execute all provider model listing tasks concurrently
