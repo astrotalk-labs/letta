@@ -61,7 +61,8 @@ def convert_param_to_str_value(param_type: str, raw_value: JsonValue) -> str:
 
     # The result is written into the script as source, so only ever emit the repr of validated data
     value = _parse_literal(raw_value) if isinstance(raw_value, str) else raw_value
-    expected_types = {"number": (int, float), "array": (list,), "object": (dict,)}[param_type]
+    # Argument coercion turns values into tuples and sets to match the annotation, and bool is a number in Python
+    expected_types = {"number": (int, float, bool), "array": (list, tuple, set), "object": (dict,)}[param_type]
     if value is not None and type(value) not in expected_types:
         raise ValueError(f"Invalid {param_type} value: {raw_value!r}")
     _check_inert(value)
@@ -86,7 +87,7 @@ def _check_inert(value: Any) -> None:
         return
     if type(value) is float and math.isfinite(value):
         return
-    if type(value) in (list, tuple):
+    if type(value) in (list, tuple, set):
         for item in value:
             _check_inert(item)
         return
