@@ -522,8 +522,10 @@ class ToolExecutionSandbox:
         if self.tool.args_json_schema:
             args_schema = generate_model_from_args_json_schema(self.tool.args_json_schema)
             code += f"args_object = {args_schema.__name__}(**{self.args})\n"
+            # Argument names come from the model and become code, so only use the ones the schema declares
             for param in self.args:
-                code += f"{param} = args_object.{param}\n"
+                if param in args_schema.model_fields:
+                    code += f"{param} = args_object.{param}\n"
         else:
             for param in self.args:
                 code += self.initialize_param(param, self.args[param])
