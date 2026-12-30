@@ -93,8 +93,10 @@ class AsyncToolSandboxBase(ABC):
             # Initialize arguments
             args_schema = generate_model_from_args_json_schema(self.tool.args_json_schema)
             tool_args = f"args_object = {args_schema.__name__}(**{self.args})\n"
+            # Argument names come from the model and become code, so only use the ones the schema declares
             for param in self.args:
-                tool_args += f"{param} = args_object.{param}\n"
+                if param in args_schema.model_fields:
+                    tool_args += f"{param} = args_object.{param}\n"
         else:
             tool_args = ""
             for param in self.args:

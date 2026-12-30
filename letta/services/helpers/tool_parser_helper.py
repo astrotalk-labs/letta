@@ -1,5 +1,7 @@
 import ast
 import base64
+import json
+import math
 import pickle
 from typing import Any
 
@@ -56,13 +58,45 @@ def convert_param_to_str_value(param_type: str, raw_value: JsonValue) -> str:
         if isinstance(raw_value, str) and raw_value.strip().lower() in ("true", "false"):
             return raw_value.strip().lower().capitalize()
         raise ValueError(f"Invalid boolean value: {raw_value}")
-    if param_type == "array":
-        pass  # need more testing here
-        # if isinstance(raw_value, str):
-        #     if raw_value.strip()[0] != "[" or raw_value.strip()[-1] != "]":
-        #         raise ValueError(f'Invalid array value: "{raw_value}"')
-        #     return raw_value.strip()
-    return str(raw_value)
+
+    # The result is written into the script as source, so only ever emit the repr of validated data
+    value = _parse_literal(raw_value) if isinstance(raw_value, str) else raw_value
+    # Argument coercion turns values into tuples and sets to match the annotation, and bool is a number in Python
+    expected_types = {"number": (int, float, bool), "array": (list, tuple, set), "object": (dict,)}[param_type]
+    if value is not None and type(value) not in expected_types:
+        raise ValueError(f"Invalid {param_type} value: {raw_value!r}")
+    _check_inert(value)
+    return repr(value)
+
+
+def _parse_literal(text: str) -> Any:
+    """Parse a JSON or Python literal sent as a string, without evaluating anything."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    try:
+        return ast.literal_eval(text.strip())
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError) as e:
+        raise ValueError(f"Value is not a literal: {text!r}") from e
+
+
+def _check_inert(value: Any) -> None:
+    """Raise unless repr(value) is a plain literal. Exact types only, since a subclass can override repr."""
+    if value is None or type(value) in (str, bool, int):
+        return
+    if type(value) is float and math.isfinite(value):
+        return
+    if type(value) in (list, tuple, set):
+        for item in value:
+            _check_inert(item)
+        return
+    if type(value) is dict:
+        for key, item in value.items():
+            _check_inert(key)
+            _check_inert(item)
+        return
+    raise ValueError(f"Unsupported argument value of type {type(value).__name__}")
 
 
 def runtime_override_tool_json_schema(
