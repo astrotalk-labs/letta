@@ -1,11 +1,41 @@
 import ast
-import builtins
 import json
+import types
 import typing
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 
 from letta.errors import LettaToolCreateError
 from letta.types import JsonDict
+
+# The only names an annotation may refer to. Annotations come from tool source written by API callers.
+_ALLOWED_TYPES: Dict[str, Any] = {
+    **{t.__name__: t for t in (int, float, str, bool, bytes, list, dict, set, tuple, frozenset)},
+    "Any": Any,
+    "Optional": Optional,
+    "Union": Union,
+    "List": List,
+    "Dict": Dict,
+    "Set": Set,
+    "Tuple": Tuple,
+    "FrozenSet": FrozenSet,
+}
+
+
+def _resolve_node(node: ast.expr) -> Any:
+    """Build a type from an annotation AST without evaluating it."""
+    if isinstance(node, ast.Name):
+        return _ALLOWED_TYPES[node.id]
+    if isinstance(node, ast.Constant) and (node.value is None or node.value is Ellipsis):
+        return node.value
+    if isinstance(node, ast.Subscript):
+        if isinstance(node.slice, ast.Tuple):
+            args = tuple(_resolve_node(element) for element in node.slice.elts)
+        else:
+            args = _resolve_node(node.slice)
+        return _resolve_node(node.value)[args]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return Union[_resolve_node(node.left), _resolve_node(node.right)]
+    raise ValueError(f"Unsupported expression in annotation: {type(node).__name__}")
 
 
 def resolve_type(annotation: str):
@@ -22,16 +52,19 @@ def resolve_type(annotation: str):
     Raises:
         ValueError: If the annotation is unsupported or invalid.
     """
-    python_types = {**vars(typing), **vars(builtins)}
-
-    if annotation in python_types:
-        return python_types[annotation]
-
     try:
-        # Allow use of typing and builtins in a safe eval context
-        return eval(annotation, python_types)
+        return _resolve_node(ast.parse(annotation, mode="eval").body)
     except Exception:
         raise ValueError(f"Unsupported annotation: {annotation}")
+
+
+def _unwrap_optional(arg_type: Any) -> Any:
+    """Optional[X] and X | None cannot be instantiated, so coerce to X."""
+    if typing.get_origin(arg_type) in (Union, types.UnionType):
+        members = [member for member in typing.get_args(arg_type) if member is not type(None) and member is not None]
+        if len(members) == 1:
+            return members[0]
+    return arg_type
 
 
 # TODO :: THIS MUST BE EDITED TO HANDLE THINGS
@@ -69,7 +102,10 @@ def coerce_dict_args_by_annotations(function_args: JsonDict, annotations: Dict[s
         if arg_name in annotations:
             annotation_str = annotations[arg_name]
             try:
-                arg_type = resolve_type(annotation_str)
+                resolved_type = resolve_type(annotation_str)
+                arg_type = _unwrap_optional(resolved_type)
+                if value is None and arg_type is not resolved_type:
+                    continue
 
                 # Always parse strings using literal_eval or json if possible
                 if isinstance(value, str):
