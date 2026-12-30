@@ -2,6 +2,7 @@ import os
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import make_url
 
 from alembic import context
 from letta.config import LettaConfig
@@ -16,7 +17,7 @@ config = context.config
 
 if settings.letta_pg_uri_no_default:
     config.set_main_option("sqlalchemy.url", settings.letta_pg_uri)
-    print(f"Using database: ", settings.letta_pg_uri)
+    print("Using database:", make_url(settings.letta_pg_uri).render_as_string(hide_password=True))
 else:
     config.set_main_option("sqlalchemy.url", "sqlite:///" + os.path.join(letta_config.recall_storage_path, "sqlite.db"))
 
