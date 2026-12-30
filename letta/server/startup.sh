@@ -12,20 +12,51 @@ wait_for_postgres() {
     done
 }
 
-# Check if we're configured for external Postgres
+# Check if we're configured for external Postgres.
+# Either LETTA_PG_URI or all five separate variables select it (see letta/settings.py).
+pg_parts=0
+for value in "$LETTA_PG_HOST" "$LETTA_PG_PORT" "$LETTA_PG_USER" "$LETTA_PG_PASSWORD" "$LETTA_PG_DB"; do
+    if [ -n "$value" ]; then
+        pg_parts=$((pg_parts + 1))
+    fi
+done
+
 if [ -n "$LETTA_PG_URI" ]; then
     echo "External Postgres configuration detected, using env var LETTA_PG_URI"
+elif [ "$pg_parts" -eq 5 ]; then
+    echo "External Postgres configuration detected, using LETTA_PG_HOST and related env vars"
+elif [ "$pg_parts" -gt 0 ]; then
+    echo "ERROR: Incomplete Postgres configuration." >&2
+    echo "Set LETTA_PG_URI, or all of LETTA_PG_HOST, LETTA_PG_PORT, LETTA_PG_USER, LETTA_PG_PASSWORD and LETTA_PG_DB." >&2
+    exit 1
 else
     echo "No external Postgres configuration detected, starting internal PostgreSQL..."
-    # Start PostgreSQL using the base image's entrypoint script
-    /usr/local/bin/docker-entrypoint.sh postgres &
+    if [ "$POSTGRES_PASSWORD" = "letta" ]; then
+        echo "ERROR: POSTGRES_PASSWORD is set to the public default. Choose another value or leave it unset." >&2
+        exit 1
+    fi
+    if [ -z "$POSTGRES_PASSWORD" ]; then
+        POSTGRES_PASSWORD="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    fi
+    export POSTGRES_PASSWORD
+    db_user="${POSTGRES_USER:-letta}"
+    db_name="${POSTGRES_DB:-letta}"
+
+    # Start PostgreSQL using the base image's entrypoint script, reachable only from inside the container
+    /usr/local/bin/docker-entrypoint.sh postgres -c listen_addresses=localhost &
 
     # Wait for PostgreSQL to be ready
     wait_for_postgres
 
+    # An existing data directory keeps its old password, so set the current one over the local socket
+    psql -q -v ON_ERROR_STOP=1 -v role="$db_user" -U "$db_user" -d "$db_name" <<'SQL'
+\getenv password POSTGRES_PASSWORD
+ALTER ROLE :"role" PASSWORD :'password';
+SQL
+
     # Set default connection URI for internal postgres
-    export LETTA_PG_URI="postgresql://${POSTGRES_USER:-letta}:${POSTGRES_PASSWORD:-letta}@localhost:5432/${POSTGRES_DB:-letta}"
-    echo "Using internal PostgreSQL at: $LETTA_PG_URI"
+    export LETTA_PG_URI="postgresql://${db_user}:${POSTGRES_PASSWORD}@localhost:5432/${db_name}"
+    echo "Using internal PostgreSQL"
 fi
 
 # Attempt database migration
