@@ -29,7 +29,7 @@ class ToolSettings(BaseSettings):
     mcp_list_tools_timeout: float = 30.0
     mcp_execute_tool_timeout: float = 60.0
     mcp_read_from_config: bool = False  # if False, will throw if attempting to read/write from file
-    mcp_disable_stdio: bool = False
+    mcp_disable_stdio: bool = True  # stdio servers run host commands, so operators must opt in with MCP_DISABLE_STDIO=false
 
 
 class SummarizerSettings(BaseSettings):

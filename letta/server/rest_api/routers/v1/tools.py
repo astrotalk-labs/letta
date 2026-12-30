@@ -491,6 +491,10 @@ async def add_mcp_server_to_config(
 
     actor = await server.user_manager.get_actor_or_default_async(actor_id=actor_id)
 
+    # don't allow stdio servers, whether they would be stored in the config file or the database
+    if isinstance(request, StdioServerConfig) and tool_settings.mcp_disable_stdio:
+        raise HTTPException(status_code=400, detail="StdioServerConfig is not supported")
+
     if tool_settings.mcp_read_from_config:
         # write to config file
         return await server.add_mcp_server_to_config(server_config=request, allow_upsert=True)
@@ -500,9 +504,6 @@ async def add_mcp_server_to_config(
 
         if isinstance(request, StdioServerConfig):
             mapped_request = MCPServer(server_name=request.server_name, server_type=request.type, stdio_config=request)
-            # don't allow stdio servers
-            if tool_settings.mcp_disable_stdio:  # protected server
-                raise HTTPException(status_code=400, detail="StdioServerConfig is not supported")
         elif isinstance(request, SSEServerConfig):
             mapped_request = MCPServer(
                 server_name=request.server_name, server_type=request.type, server_url=request.server_url, token=request.resolve_token()
