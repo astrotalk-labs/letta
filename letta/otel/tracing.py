@@ -31,6 +31,38 @@ _excluded_v1_endpoints_regex: List[str] = [
     "^GET /v1/health$",
 ]
 
+# Spans are readable by far more people than the data itself, so everything below is an allow-list
+_TRACED_BODY_FIELDS = {
+    "business_id",
+    "latencyOptimisationFlow",
+    "latency_optimisation_flow",
+    "llm_provider",
+    "max_steps",
+    "model_override",
+    "task_id",
+    "use_assistant_message",
+    "use_bedrock_experiment",
+    "use_vertex_experiment",
+    "user_cohort",
+}
+_TRACED_PARAMETERS = {
+    "actor_id",
+    "agent_id",
+    "block_id",
+    "function_name",
+    "job_id",
+    "limit",
+    "message_id",
+    "model",
+    "organization_id",
+    "run_id",
+    "source_id",
+    "step_id",
+    "tool_id",
+    "tool_name",
+}
+_TRACED_EVENT_STRINGS = {"error_type", "model", "sandbox_id", "tool", "tool_name", "tool_type"}
+
 
 async def _trace_request_middleware(request: Request, call_next):
     if not _is_tracing_initialized:
@@ -42,6 +74,7 @@ async def _trace_request_middleware(request: Request, call_next):
     with tracer.start_as_current_span(
         initial_span_name,
         kind=trace.SpanKind.SERVER,
+        record_exception=False,
     ) as span:
         try:
             response = await call_next(request)
@@ -50,7 +83,7 @@ async def _trace_request_middleware(request: Request, call_next):
             return response
         except Exception as e:
             span.set_status(Status(StatusCode.ERROR))
-            span.record_exception(e)
+            span.add_event("exception", {"exception.type": type(e).__name__})
             raise
 
 
@@ -70,7 +103,7 @@ async def _update_trace_attributes(request: Request):
 
     # Add request info
     span.set_attribute("http.method", request.method)
-    span.set_attribute("http.url", str(request.url))
+    span.set_attribute("http.url", str(request.url.replace(query="")))
 
     # Add path params
     for key, value in request.path_params.items():
@@ -94,7 +127,8 @@ async def _update_trace_attributes(request: Request):
     try:
         body = await request.json()
         for key, value in body.items():
-            span.set_attribute(f"http.request.body.{key}", str(value))
+            if key in _TRACED_BODY_FIELDS and isinstance(value, (str, int, float)):
+                span.set_attribute(f"http.request.body.{key}", str(value)[:200])
     except Exception:
         pass
 
@@ -106,13 +140,8 @@ async def _trace_error_handler(_request: Request, exc: Exception) -> JSONRespons
     # Add error details to current span
     span = trace.get_current_span()
     if span:
-        span.record_exception(
-            exc,
-            attributes={
-                "exception.message": error_msg,
-                "exception.type": type(exc).__name__,
-            },
-        )
+        # the message can echo request input, so only the type goes on the span
+        span.add_event("exception", {"exception.type": type(exc).__name__})
 
     # Also write the full traceback to the regular logger AND stdout so it shows up
     # in Loki. Span events alone are easy to miss; an `exc_info=` traceback can be
@@ -204,8 +233,8 @@ def trace_method(func):
                 param_items = param_items[1:]
 
             for name, value in param_items:
-                # Convert value to string to avoid serialization issues
-                span.set_attribute(f"parameter.{name}", str(value))
+                if name in _TRACED_PARAMETERS and isinstance(value, (str, int, float)):
+                    span.set_attribute(f"parameter.{name}", str(value)[:200])
         except:
             pass
 
@@ -214,7 +243,7 @@ def trace_method(func):
         if not _is_tracing_initialized:
             return await func(*args, **kwargs)
 
-        with tracer.start_as_current_span(_get_span_name(func, args)) as span:
+        with tracer.start_as_current_span(_get_span_name(func, args), record_exception=False) as span:
             _add_parameters_to_span(span, func, args, kwargs)
 
             result = await func(*args, **kwargs)
@@ -226,7 +255,7 @@ def trace_method(func):
         if not _is_tracing_initialized:
             return func(*args, **kwargs)
 
-        with tracer.start_as_current_span(_get_span_name(func, args)) as span:
+        with tracer.start_as_current_span(_get_span_name(func, args), record_exception=False) as span:
             _add_parameters_to_span(span, func, args, kwargs)
 
             result = func(*args, **kwargs)
@@ -248,12 +277,14 @@ def log_event(name: str, attributes: Optional[Dict[str, Any]] = None, timestamp:
         if timestamp is None:
             timestamp = time.time_ns()
 
-        def _safe_convert(v):
-            if isinstance(v, (str, bool, int, float)):
+        def _safe_convert(k, v):
+            if isinstance(v, (bool, int, float)):
                 return v
-            return str(v)
+            if k in _TRACED_EVENT_STRINGS:
+                return str(v)[:200]
+            return "[redacted]"
 
-        attributes = {k: _safe_convert(v) for k, v in attributes.items()} if attributes else None
+        attributes = {k: _safe_convert(k, v) for k, v in attributes.items()} if attributes else None
         current_span.add_event(name=name, attributes=attributes, timestamp=timestamp)
 
 
